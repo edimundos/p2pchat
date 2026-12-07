@@ -1,0 +1,4 @@
+*.o
+p2pchat
+received/
+*.pcap
