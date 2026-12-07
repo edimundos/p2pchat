@@ -22,7 +22,7 @@ Inside the chat: `/peers` → `/connect 1` → type messages. `/help` lists all 
 | 1. Encryption | X25519 key exchange per connection, XChaCha20-Poly1305 records (Monocypher) |
 | 2. Group chat | `/connect all` or `--auto`: full mesh, one TCP connection per pair |
 | 3. Not only text | `/send FILE`; receiver checks a BLAKE2b-256 hash → identical file |
-| 7. Two machines, two networks | public MQTT broker for discovery only + STUN + TCP simultaneous open |
+| 7. Two machines, two networks | public MQTT broker for discovery only + STUN + TCP simultaneous open; birthday punch for symmetric NATs |
 
 ## Running on an Android phone (Termux)
 
@@ -106,6 +106,41 @@ collects bytes until a full record → `record_open()` checks the MAC and decryp
    every 250 ms. Each outgoing SYN opens the sender's NAT for the other side;
    when the SYNs cross, TCP simultaneous open (or the listener on P) completes
    **one direct TCP connection**. Then the normal HELLO + encrypted chat runs on it.
+
+### Symmetric NAT (some mobile carriers): birthday punch
+
+A symmetric NAT gives a **new random public port for every destination**, so
+the port STUN reported is useless to the peer. Each side measures its NAT with
+two STUN servers and sends `E` (endpoint-independent) or `S` (symmetric) with
+its candidates. If one side is symmetric:
+
+- the symmetric side opens **128 connections at once** towards the peer's public
+  address → its NAT creates 128 random public ports;
+- the other side sends SYNs to the symmetric side's IP on **guessed ports**
+  (±64 around the STUN port first, then all ports shuffled), 1000 per second,
+  each kept open 2.5 s;
+- when a guess hits one of the 128 open ports, both NATs have matching entries
+  and that pair finishes a TCP simultaneous open. Expected time ≈ 0.5–1 s
+  (birthday paradox: 128 × 1000 guesses/s over 64 512 ports).
+
+### Virtual phone + two-network lab (Docker)
+
+`tests/natlab/natlab.sh` builds a fake internet in Docker with a real
+**Termux (Android bionic libc) "phone"** behind a mobile-carrier NAT and a Linux
+"PC" behind a home-router NAT (both routers drop unsolicited incoming
+traffic, like real ones), plus a local STUN server and MQTT broker:
+
+```
+bash tests/natlab/natlab.sh up            # carrier NAT = endpoint-independent
+bash tests/natlab/natlab.sh up symmetric  # carrier NAT = symmetric (random ports)
+bash tests/natlab/natlab.sh test          # scripted chat + file + packet capture
+bash tests/natlab/natlab.sh down
+```
+
+Results (December 2026): normal NAT → connected in ~10 ms with 2 SYNs;
+symmetric carrier NAT → connected in 0.7–1.2 s via the birthday punch;
+file byte-identical; the packet capture at the home router contains no
+chat text.
 
 ### Proving encryption
 

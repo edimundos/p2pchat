@@ -22,4 +22,11 @@ int stun_query(uint16_t lport, struct sockaddr_in *mapped, int *keep_fd);
  * hole punching works); 0: different ports (symmetric NAT). */
 int stun_nat_check(struct sockaddr_in *mapped, int *eim);
 
+/* Ask two different servers from local port lport, keep both connections
+ * open (so the NAT keeps the mappings). Returns how many answered (0-2). */
+int stun_query2(uint16_t lport, struct sockaddr_in m[2], int keep[2]);
+
+/* Replace the public server list (used by the --stun option). */
+void stun_use_server(const char *host, uint16_t port);
+
 #endif

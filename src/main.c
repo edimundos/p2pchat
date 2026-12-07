@@ -366,7 +366,8 @@ static void usage(const char *argv0)
         "  --lan-only       no internet discovery / hole punching\n"
         "  --inet-only      no LAN discovery, force the internet path (for testing)\n"
         "  --broker H[:P]   MQTT discovery broker (default broker.emqx.io:1883)\n"
-        "  --nat            print NAT type and exit\n", argv0);
+        "  --stun H[:P]     STUN server (uses P and P+1; default: public servers)\n"
+        "  --nat            print NAT type and exit (put --stun before it)\n", argv0);
     exit(2);
 }
 
@@ -375,7 +376,8 @@ static void setup(int argc, char **argv)
     static struct option opts[] = {
         { "auto", no_argument, 0, 'a' }, { "lan-only", no_argument, 0, 'L' },
         { "inet-only", no_argument, 0, 'I' }, { "broker", required_argument, 0, 'b' },
-        { "nat", no_argument, 0, 'N' }, { "help", no_argument, 0, 'h' }, { 0, 0, 0, 0 } };
+        { "nat", no_argument, 0, 'N' }, { "stun", required_argument, 0, 's' },
+        { "help", no_argument, 0, 'h' }, { 0, 0, 0, 0 } };
     const char *user = getenv("USER");
     snprintf(app.name, sizeof app.name, "%s", user && *user ? user : "user");
     snprintf(app.room, sizeof app.room, "rbs-chat");
@@ -396,6 +398,15 @@ static void setup(int argc, char **argv)
             snprintf(app.broker, sizeof app.broker, "%s", optarg);
             char *col = strchr(app.broker, ':');
             if (col) { *col = 0; app.broker_port = (uint16_t)atoi(col + 1); }
+            break;
+        }
+        case 's': {
+            char host[128];
+            snprintf(host, sizeof host, "%s", optarg);
+            char *col = strchr(host, ':');
+            uint16_t sp = 3478;
+            if (col) { *col = 0; sp = (uint16_t)atoi(col + 1); }
+            stun_use_server(host, sp);
             break;
         }
         case 'N': {
@@ -450,8 +461,8 @@ int main(int argc, char **argv)
     int64_t last_announce = now_ms(), last_auto = 0;
 
     while (running) {
-        struct pollfd pf[128];
-        wtag_t tag[128];
+        static struct pollfd pf[4096];   /* birthday punch can use ~3000 sockets */
+        static wtag_t tag[4096];
         int n = 0;
         pf[n] = (struct pollfd){ 0, POLLIN, 0 };             tag[n++] = (wtag_t){ W_STDIN, 0, 0 };
         pf[n] = (struct pollfd){ app.listen_fd, POLLIN, 0 }; tag[n++] = (wtag_t){ W_LISTEN, 0, 0 };
@@ -463,7 +474,7 @@ int main(int argc, char **argv)
             pf[n] = (struct pollfd){ p->fd, (short)(POLLIN | (peer_wants_write(p) ? POLLOUT : 0)), 0 };
             tag[n++] = (wtag_t){ W_PEER, p, i };
         }
-        n += punch_fill(pf + n, tag + n, 128 - n);
+        n += punch_fill(pf + n, tag + n, 4096 - n);
 
         if (poll(pf, (nfds_t)n, 100) < 0 && errno != EINTR) { perror("poll"); break; }
 

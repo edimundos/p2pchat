@@ -3,19 +3,32 @@
 #include "util.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 
 /* public STUN servers that answer over TCP (checked December 2026) */
-static const char *servers[] = {
-    "stun.nextcloud.com", "stun.sonetel.com", "stun.ipfire.org",
-    "stun.freeswitch.org", "stun.siptrunk.com", "stun.voipgate.com",
+typedef struct { const char *host; uint16_t port; } server_t;
+static server_t servers[8] = {
+    { "stun.nextcloud.com", 3478 }, { "stun.sonetel.com", 3478 },
+    { "stun.ipfire.org", 3478 },    { "stun.freeswitch.org", 3478 },
+    { "stun.siptrunk.com", 3478 },  { "stun.voipgate.com", 3478 },
 };
-#define NSERVERS (int)(sizeof servers / sizeof servers[0])
-#define STUN_PORT 3478
+static int nservers = 6;
 #define MAGIC 0x2112A442u
+
+/* --stun HOST:PORT (e.g. a private test network): use HOST:PORT and
+ * HOST:PORT+1, so the NAT check still has two different destinations. */
+void stun_use_server(const char *host, uint16_t port)
+{
+    static char h[128];
+    snprintf(h, sizeof h, "%s", host);
+    servers[0] = (server_t){ h, port };
+    servers[1] = (server_t){ h, (uint16_t)(port + 1) };
+    nservers = 2;
+}
 
 static int recv_n(int fd, uint8_t *b, size_t n)
 {
@@ -29,10 +42,10 @@ static int recv_n(int fd, uint8_t *b, size_t n)
 }
 
 /* One Binding request to one server. */
-static int query_one(const char *host, uint16_t lport, struct sockaddr_in *mapped, int *keep_fd)
+static int query_one(const server_t *sv, uint16_t lport, struct sockaddr_in *mapped, int *keep_fd)
 {
     struct sockaddr_in srv, me = { .sin_family = AF_INET, .sin_port = htons(lport) };
-    if (resolve4(host, STUN_PORT, &srv) < 0) return -1;
+    if (resolve4(sv->host, sv->port, &srv) < 0) return -1;
 
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
@@ -79,9 +92,18 @@ static int query_one(const char *host, uint16_t lport, struct sockaddr_in *mappe
 
 int stun_query(uint16_t lport, struct sockaddr_in *mapped, int *keep_fd)
 {
-    for (int i = 0; i < NSERVERS; i++)
-        if (query_one(servers[i], lport, mapped, keep_fd) == 0) return 0;
+    for (int i = 0; i < nservers; i++)
+        if (query_one(&servers[i], lport, mapped, keep_fd) == 0) return 0;
     return -1;
+}
+
+int stun_query2(uint16_t lport, struct sockaddr_in m[2], int keep[2])
+{
+    int got = 0;
+    keep[0] = keep[1] = -1;
+    for (int i = 0; i < nservers && got < 2; i++)
+        if (query_one(&servers[i], lport, &m[got], &keep[got]) == 0) got++;
+    return got;
 }
 
 int stun_nat_check(struct sockaddr_in *mapped, int *eim)
@@ -97,8 +119,8 @@ int stun_nat_check(struct sockaddr_in *mapped, int *eim)
 
     struct sockaddr_in m[2];
     int keep[2] = { -1, -1 }, got = 0;
-    for (int i = 0; i < NSERVERS && got < 2; i++)
-        if (query_one(servers[i], lport, &m[got], &keep[got]) == 0) got++;
+    for (int i = 0; i < nservers && got < 2; i++)
+        if (query_one(&servers[i], lport, &m[got], &keep[got]) == 0) got++;
     close(fd);
     for (int i = 0; i < got; i++) close(keep[i]);
     if (got == 0) return -1;
