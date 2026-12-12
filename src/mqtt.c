@@ -52,6 +52,15 @@ static int send_packet(mqtt_t *m, uint8_t type, const uint8_t *body, size_t n)
     return send_all(m->fd, pkt, k + n);
 }
 
+/* Give up on a connection that never got going: just close it. (Sending a
+ * DISCONNECT here would block on a socket that is still connecting.) */
+static int fail(mqtt_t *m)
+{
+    if (m->fd >= 0) close(m->fd);
+    m->fd = -1;
+    return -1;
+}
+
 int mqtt_open(mqtt_t *m, const char *host, uint16_t port, const char *client_id,
               const char *will_topic)
 {
@@ -62,7 +71,10 @@ int mqtt_open(mqtt_t *m, const char *host, uint16_t port, const char *client_id,
     if (resolve4(host, port, &a) < 0) return -1;
     m->fd = socket(AF_INET, SOCK_STREAM, 0);
     if (m->fd < 0) return -1;
-    if (connect_timeout(m->fd, &a, 5000) < 0) { mqtt_close(m); return -1; }
+    if (connect_timeout(m->fd, &a, 5000) < 0) return fail(m);
+    /* never let a stalled broker freeze the chat: sends give up after 5 s */
+    struct timeval stv = { 5, 0 };
+    setsockopt(m->fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
 
     uint8_t b[512];
     size_t k = 0;
@@ -74,7 +86,7 @@ int mqtt_open(mqtt_t *m, const char *host, uint16_t port, const char *client_id,
     k += put_str(b + k, client_id, strlen(client_id));
     k += put_str(b + k, will_topic, strlen(will_topic));
     k += put_str(b + k, "", 0);         /* will message: empty = "I'm gone"    */
-    if (send_packet(m, 0x10, b, k) < 0) { mqtt_close(m); return -1; }
+    if (send_packet(m, 0x10, b, k) < 0) return fail(m);
 
     /* wait for CONNACK: 20 02 <flags> <return code> */
     struct timeval tv = { 5, 0 };
@@ -83,12 +95,12 @@ int mqtt_open(mqtt_t *m, const char *host, uint16_t port, const char *client_id,
     size_t got = 0;
     while (got < 4) {
         ssize_t r = recv(m->fd, ack + got, 4 - got, 0);
-        if (r <= 0) { mqtt_close(m); return -1; }
+        if (r <= 0) return fail(m);
         got += (size_t)r;
     }
     tv.tv_sec = 0;
     setsockopt(m->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    if (ack[0] != 0x20 || ack[3] != 0) { mqtt_close(m); return -1; }
+    if (ack[0] != 0x20 || ack[3] != 0) return fail(m);
     return 0;
 }
 

@@ -74,12 +74,13 @@ src/
 ### Message frame
 
 ```
-HELLO (plaintext, once, both directions, 77 bytes)
-  "P2PC" | version 1 | id (8) | X25519 public key (32) | name (32)
+HELLO (plaintext, once, both directions, 45 bytes, nothing readable)
+  "P2PC" | version 2 | id (8) | X25519 public key (32)
 
 RECORD (encrypted, repeated)
   length (4, big endian) | MAC (16) | ciphertext( type (1) | payload )
-  types: 1 text, 2 file begin, 3 file data, 4 file end, 5 bye
+  types: 1 text, 2 file begin, 3 file data, 4 file end, 5 bye,
+         6 name (always the first record: user names never travel in clear)
   nonce = per-direction message counter (never sent)
   the length field is authenticated as associated data
 ```
@@ -137,10 +138,10 @@ bash tests/natlab/natlab.sh test          # scripted chat + file + packet captur
 bash tests/natlab/natlab.sh down
 ```
 
-Results (December 2026): normal NAT → connected in ~10 ms with 2 SYNs;
+Results (December 2026): normal NAT → connected in a few ms with 2 SYNs;
 symmetric carrier NAT → connected in 0.7–1.2 s via the birthday punch;
 file byte-identical; the packet capture at the home router contains no
-chat text.
+chat text and no user names.
 
 ### Proving encryption
 

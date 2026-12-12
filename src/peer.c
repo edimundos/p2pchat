@@ -41,7 +41,7 @@ peer_t *peer_create(int fd, const struct sockaddr_in *addr, const char *how, int
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one);
 
-    /* HELLO: magic | version | id | public key | name */
+    /* HELLO: magic | version | id | public key (the name goes encrypted later) */
     kx_keypair(p->sk, p->pk);
     out_reserve(p, HELLO_SIZE);
     uint8_t *h = p->out + p->out_len;
@@ -49,8 +49,6 @@ peer_t *peer_create(int fd, const struct sockaddr_in *addr, const char *how, int
     h[4] = PROTO_VERSION;
     memcpy(h + 5, app.id, ID_LEN);
     memcpy(h + 5 + ID_LEN, p->pk, 32);
-    memset(h + 5 + ID_LEN + 32, 0, NAME_LEN);
-    memcpy(h + 5 + ID_LEN + 32, app.name, strlen(app.name));
     p->out_len += HELLO_SIZE;
     peer_flush(p);
     return p;
@@ -89,7 +87,7 @@ int peer_flush(peer_t *p)
 
 void peer_send(peer_t *p, uint8_t type, const void *data, size_t len)
 {
-    if (p->state != PS_READY || p->dead) return;
+    if (p->state == PS_HELLO || p->dead) return;     /* no keys yet */
     out_reserve(p, REC_HDR + REC_MAC + 1 + len);
     p->out_len += record_seal(&p->s, p->out + p->out_len, type, data, len);
 }
@@ -161,16 +159,28 @@ static int handle_hello(peer_t *p)
         return -1;
     }
     memcpy(p->id, h + 5, ID_LEN);
-    memcpy(p->name, h + 5 + ID_LEN + 32, NAME_LEN);
-    p->name[NAME_LEN - 1] = 0;
+    snprintf(p->name, sizeof p->name, "%s", addr_str(&p->addr));   /* until T_NAME */
     session_derive(&p->s, app.room_key, p->sk, p->pk, h + 5 + ID_LEN);
     crypto_wipe(p->sk, 32);
-    p->state = PS_READY;
-    return app_peer_ready(p);
+    p->state = PS_KEYS;
+    peer_send(p, T_NAME, app.name, strlen(app.name));             /* first encrypted record */
+    return 0;
 }
 
 static int handle_record(peer_t *p, uint8_t type, const uint8_t *d, size_t n)
 {
+    if (type == T_NAME) {
+        size_t m = n < NAME_LEN - 1 ? n : NAME_LEN - 1;
+        memcpy(p->name, d, m);
+        p->name[m] = 0;
+        for (char *c = p->name; *c; c++)
+            if ((unsigned char)*c <= 32) *c = '_';
+        if (p->state != PS_KEYS) return 0;
+        p->state = PS_READY;
+        return app_peer_ready(p);
+    }
+    if (p->state != PS_READY) return 0;     /* nothing else before the name */
+
     switch (type) {
     case T_TEXT: {
         char line[4096];

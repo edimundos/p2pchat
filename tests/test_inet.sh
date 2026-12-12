@@ -10,10 +10,10 @@ T=$(mktemp -d)
 ROOM="test-$RANDOM$RANDOM"
 
 ( sleep 14; echo "hi from alice"; sleep 6; echo "/quit" ) \
-    | "$BIN" -n alice -r "$ROOM" --inet-only > "$T/alice.log" 2>&1 &
+    | "$BIN" -n alice -r "$ROOM" --inet-only ${BROKER:+--broker $BROKER} > "$T/alice.log" 2>&1 &
 sleep 1
 ( sleep 6; echo "/peers"; echo "/connect alice"; sleep 10; echo "hello from bob"; sleep 4; echo "/quit" ) \
-    | "$BIN" -n bob -r "$ROOM" --inet-only > "$T/bob.log" 2>&1 &
+    | "$BIN" -n bob -r "$ROOM" --inet-only ${BROKER:+--broker $BROKER} > "$T/bob.log" 2>&1 &
 wait
 
 clean() { sed 's/\x1b\[K//g; s/\r//g; s/^> //' "$1"; }

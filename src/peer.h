@@ -7,7 +7,9 @@
 #include "crypto.h"
 #include "proto.h"
 
-typedef enum { PS_HELLO, PS_READY } peer_state_t;
+/* PS_HELLO: waiting for the peer's HELLO; PS_KEYS: keys derived, waiting for
+ * its encrypted name; PS_READY: chat can flow */
+typedef enum { PS_HELLO, PS_KEYS, PS_READY } peer_state_t;
 
 typedef struct peer {
     int                fd;

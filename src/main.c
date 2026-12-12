@@ -111,15 +111,24 @@ static void on_mqtt(const char *t, const uint8_t *payload, size_t n)
     }
 }
 
+/* Public brokers, tried in this order. Every program walks the same list,
+ * so if the first one is down they all meet on the next one. */
+static const char *brokers[] = { "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org" };
+static int broker_custom;              /* --broker given: use only that one */
+
 static void mqtt_try_connect(void)
 {
     char cid[64], will[128], filter[128];
     mq_next_try = now_ms() + 15000;
     snprintf(cid, sizeof cid, "p2pchat-%s", app.id_hex);
     topic(will, sizeof will, "presence", app.id_hex);
-    if (mqtt_open(&mq, app.broker, app.broker_port, cid, will) < 0) {
-        ui_print("*** cannot reach discovery broker %s:%u (retrying)", app.broker, app.broker_port);
-        return;
+    int tries = broker_custom ? 1 : (int)(sizeof brokers / sizeof brokers[0]);
+    for (int i = 0; i < tries; i++) {
+        if (!broker_custom) snprintf(app.broker, sizeof app.broker, "%s", brokers[i]);
+        if (mqtt_open(&mq, app.broker, app.broker_port, cid, will) == 0) break;
+        ui_print("*** cannot reach discovery broker %s:%u%s", app.broker, app.broker_port,
+                 i + 1 < tries ? ", trying the next one" : " (retrying later)");
+        if (i + 1 == tries) return;
     }
     snprintf(filter, sizeof filter, "p2pchat/v1/%s/#", app.topic_tag);
     mqtt_subscribe(&mq, filter);
@@ -365,7 +374,8 @@ static void usage(const char *argv0)
         "  --auto           connect to everyone automatically (group chat)\n"
         "  --lan-only       no internet discovery / hole punching\n"
         "  --inet-only      no LAN discovery, force the internet path (for testing)\n"
-        "  --broker H[:P]   MQTT discovery broker (default broker.emqx.io:1883)\n"
+        "  --broker H[:P]   MQTT discovery broker (default: broker.emqx.io, then\n"
+        "                   broker.hivemq.com, then test.mosquitto.org, port 1883)\n"
         "  --stun H[:P]     STUN server (uses P and P+1; default: public servers)\n"
         "  --nat            print NAT type and exit (put --stun before it)\n", argv0);
     exit(2);
@@ -395,6 +405,7 @@ static void setup(int argc, char **argv)
         case 'L': app.internet = 0; break;
         case 'I': app.inet_only = 1; break;
         case 'b': {
+            broker_custom = 1;
             snprintf(app.broker, sizeof app.broker, "%s", optarg);
             char *col = strchr(app.broker, ':');
             if (col) { *col = 0; app.broker_port = (uint16_t)atoi(col + 1); }
